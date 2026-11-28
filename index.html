@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>インスタ写真リサイズ</title>
+<style>
+  :root { --bg:#f6f5f7; --card:#fff; --text:#1c1b1f; --sub:#6b6872; --line:#dedbe3; --accent:#c2286e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141317; --card:#1f1e23; --text:#eeecf2; --sub:#a29eaa; --line:#37353d; --accent:#e0498c; }
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.6 system-ui,-apple-system,"Hiragino Sans",sans-serif; }
+  main { max-width:920px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p { margin:0; }
+  .sub { color:var(--sub); font-size:13px; }
+
+  #drop { display:block; margin-top:16px; padding:32px 16px; text-align:center; background:var(--card); border:2px dashed var(--line); border-radius:14px; cursor:pointer; }
+  #drop.over, #drop:focus-within { border-color:var(--accent); }
+  #drop strong { color:var(--accent); font-size:16px; }
+  #file { position:absolute; opacity:0; width:1px; height:1px; }
+  #error { margin-top:10px; color:#d33; }
+
+  #editor { display:grid; gap:16px; margin-top:16px; grid-template-columns:minmax(0,1fr) 340px; align-items:start; }
+  @media (max-width:760px) { #editor { grid-template-columns:minmax(0,1fr); } }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
+
+  .stage { display:flex; justify-content:center; }
+  .frame { position:relative; line-height:0; box-shadow:0 0 0 1px var(--line); }
+  canvas#preview { max-width:100%; max-height:70vh; width:auto; height:auto; }
+  canvas#preview.draggable { cursor:grab; touch-action:none; }
+  canvas#preview.draggable:active { cursor:grabbing; }
+  .guide { position:absolute; left:0; right:0; background:rgba(255,40,90,.22); pointer-events:none; }
+  .guide.top { top:0; height:14%; border-bottom:1px dashed #fff; }
+  .guide.bottom { bottom:0; height:20%; border-top:1px dashed #fff; }
+  #info { margin-top:10px; text-align:center; }
+
+  fieldset { border:0; padding:0; margin:0 0 16px; min-width:0; }
+  legend { font-weight:600; padding:0; margin-bottom:6px; }
+  .choices { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .choices label { position:relative; }
+  .choices input { position:absolute; opacity:0; }
+  .choices span { display:block; height:100%; padding:8px; text-align:center; border:1px solid var(--line); border-radius:9px; cursor:pointer; line-height:1.35; }
+  .choices small { display:block; color:var(--sub); font-size:11px; }
+  .choices input:checked + span { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+  .choices input:focus-visible + span { outline:2px solid var(--accent); outline-offset:2px; }
+
+  .row { display:flex; align-items:center; gap:10px; margin-top:10px; }
+  .row input[type=range] { flex:1; accent-color:var(--accent); }
+  button { font:inherit; padding:10px 14px; border-radius:9px; border:1px solid var(--line); background:transparent; color:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  .actions { display:grid; gap:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>インスタ写真リサイズ</h1>
+  <p class="sub">投稿・ストーリーのサイズに写真を合わせます。写真はこの端末内で処理され、どこにも送信されません。</p>
+
+  <label id="drop">
+    <strong>写真を選ぶ</strong>
+    <p class="sub">タップして選択、またはここにドラッグ＆ドロップ</p>
+    <input id="file" type="file" accept="image/*">
+  </label>
+  <p id="error" role="alert" hidden></p>
+
+  <div id="editor" hidden>
+    <section class="panel">
+      <div class="stage">
+        <div class="frame">
+          <canvas id="preview"></canvas>
+          <div class="guide top" hidden></div>
+          <div class="guide bottom" hidden></div>
+        </div>
+      </div>
+      <p id="info" class="sub"></p>
+    </section>
+
+    <section class="panel">
+      <fieldset>
+        <legend>サイズ</legend>
+        <div class="choices" id="formats"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>合わせ方</legend>
+        <div class="choices">
+          <label><input type="radio" name="mode" value="fit" checked><span>余白をつける<small>写真が切れない</small></span></label>
+          <label><input type="radio" name="mode" value="fill"><span>切り抜く<small>画面いっぱい</small></span></label>
+        </div>
+      </fieldset>
+
+      <fieldset id="bgOptions">
+        <legend>余白の背景</legend>
+        <div class="choices">
+          <label><input type="radio" name="bg" value="blur" checked><span>ぼかし</span></label>
+          <label><input type="radio" name="bg" value="#ffffff"><span>白</span></label>
+          <label><input type="radio" name="bg" value="#000000"><span>黒</span></label>
+          <label><input type="radio" name="bg" value="custom"><span>好きな色</span></label>
+        </div>
+        <div class="row" id="colorRow" hidden>
+          <label for="color">色</label>
+          <input id="color" type="color" value="#f3d9df">
+        </div>
+      </fieldset>
+
+      <fieldset id="zoomOptions" hidden>
+        <legend>拡大と位置</legend>
+        <p class="sub">写真をドラッグすると位置を調整できます。</p>
+        <div class="row">
+          <label for="zoom">拡大</label>
+          <input id="zoom" type="range" min="1" max="3" step="0.01" value="1">
+          <button id="reset" type="button">戻す</button>
+        </div>
+      </fieldset>
+
+      <fieldset id="guideOptions" hidden>
+        <label><input id="showGuide" type="checkbox" checked> 文字やボタンが重なる範囲の目安を表示</label>
+        <p class="sub">目安は保存する画像には入りません。</p>
+      </fieldset>
+
+      <div class="actions">
+        <button class="primary" id="save" type="button">このサイズで保存</button>
+        <button id="saveBoth" type="button">投稿用とストーリー用をまとめて保存</button>
+        <p class="sub" id="bothNote"></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+(() => {
+  const FORMATS = [
+    { id:'portrait',  name:'投稿 縦長',   ratio:'4:5',    w:1080, h:1350 },
+    { id:'tall',      name:'投稿 縦長',   ratio:'3:4',    w:1080, h:1440 },
+    { id:'square',    name:'投稿 正方形', ratio:'1:1',    w:1080, h:1080 },
+    { id:'landscape', name:'投稿 横長',   ratio:'1.91:1', w:1080, h:566  },
+    { id:'story',     name:'ストーリー',  ratio:'9:16',   w:1080, h:1920 },
+  ];
+  const byId = Object.fromEntries(FORMATS.map(f => [f.id, f]));
+  const $ = s => document.querySelector(s);
+  const preview = $('#preview');
+
+  let levels = null;      // 元画像と、それを半分ずつ縮小したもの
+  let blurred = null;     // ぼかし背景用の小さい画像
+  let fileName = 'photo';
+  let formatId = 'portrait';
+  let lastPostId = 'portrait';
+  let views = {};         // サイズごとの切り抜き位置と拡大率
+
+  const view = id => views[id] ||= { zoom:1, x:0.5, y:0.5 };
+  const checked = name => $(`input[name=${name}]:checked`).value;
+
+  $('#formats').innerHTML = FORMATS.map(f =>
+    `<label><input type="radio" name="format" value="${f.id}" ${f.id === formatId ? 'checked' : ''}>
+     <span>${f.name}<small>${f.ratio} (${f.w}×${f.h})</small></span></label>`).join('');
+
+  function makeCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return c;
+  }
+
+  // 一度に大きく縮小すると画質が荒れるので、半分ずつ縮小しておく
+  function buildLevels(img) {
+    const list = [{ src:img, w:img.naturalWidth, h:img.naturalHeight }];
+    let last = list[0];
+    while (Math.max(last.w, last.h) > 600) {
+      const w = Math.max(1, Math.round(last.w / 2));
+      const h = Math.max(1, Math.round(last.h / 2));
+      const c = makeCanvas(w, h);
+      const g = c.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(last.src, 0, 0, w, h);
+      last = { src:c, w, h };
+      list.push(last);
+    }
+    return list;
+  }
+
+  // Safari では ctx.filter が使えないため、ぼかしは自前で計算する
+  function boxBlur(data, w, h, r) {
+    const copy = new Uint8ClampedArray(data.length);
+    const pass = (from, to, len, lines, step, lineStep) => {
+      for (let l = 0; l < lines; l++) {
+        for (let ch = 0; ch < 4; ch++) {
+          const base = l * lineStep + ch;
+          const at = i => from[base + Math.min(len - 1, Math.max(0, i)) * step];
+          let sum = 0;
+          for (let i = -r; i <= r; i++) sum += at(i);
+          for (let i = 0; i < len; i++) {
+            to[base + i * step] = sum / (2 * r + 1);
+            sum += at(i + r + 1) - at(i - r);
+          }
+        }
+      }
+    };
+    for (let n = 0; n < 3; n++) {
+      pass(data, copy, w, h, 4, w * 4);
+      pass(copy, data, h, w, w * 4, 4);
+    }
+  }
+
+  function buildBlurred() {
+    const small = levels[levels.length - 1];
+    const s = Math.min(1, 160 / Math.max(small.w, small.h));
+    const c = makeCanvas(Math.max(1, Math.round(small.w * s)), Math.max(1, Math.round(small.h * s)));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(small.src, 0, 0, c.width, c.height);
+    const pixels = g.getImageData(0, 0, c.width, c.height);
+    boxBlur(pixels.data, c.width, c.height, 4);
+    g.putImageData(pixels, 0, 0);
+    return c;
+  }
+
+  // 出力サイズに対して写真を置く位置を計算する
+  function placement(f, mode) {
+    const { w, h } = levels[0];
+    const v = view(f.id);
+    const pick = mode === 'fill' ? Math.max : Math.min;
+    const scale = pick(f.w / w, f.h / h) * (mode === 'fill' ? v.zoom : 1);
+    const dw = w * scale, dh = h * scale;
+    return {
+      dw, dh,
+      dx: (f.w - dw) * (mode === 'fill' ? v.x : 0.5),
+      dy: (f.h - dh) * (mode === 'fill' ? v.y : 0.5),
+    };
+  }
+
+  function render(canvas, f) {
+    if (canvas.width !== f.w || canvas.height !== f.h) { canvas.width = f.w; canvas.height = f.h; }
+    const g = canvas.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    const mode = checked('mode');
+    const bg = checked('bg');
+
+    // JPEG は透明を扱えないので、必ず下地を塗る
+    g.fillStyle = bg === 'custom' ? $('#color').value : bg === 'blur' ? '#ffffff' : bg;
+    g.fillRect(0, 0, f.w, f.h);
+
+    if (mode === 'fit' && bg === 'blur') {
+      // 端がにじまないよう少し大きめに敷く
+      const s = Math.max(f.w / blurred.width, f.h / blurred.height) * 1.1;
+      const bw = blurred.width * s, bh = blurred.height * s;
+      g.drawImage(blurred, (f.w - bw) / 2, (f.h - bh) / 2, bw, bh);
+    }
+
+    const p = placement(f, mode);
+    const level = [...levels].reverse().find(l => l.w >= p.dw) || levels[0];
+    g.drawImage(level.src, p.dx, p.dy, p.dw, p.dh);
+  }
+
+  function update() {
+    if (!levels) return;
+    const f = byId[formatId];
+    const mode = checked('mode');
+    render(preview, f);
+    preview.classList.toggle('draggable', mode === 'fill');
+    $('#bgOptions').hidden = mode !== 'fit';
+    $('#zoomOptions').hidden = mode !== 'fill';
+    $('#colorRow').hidden = checked('bg') !== 'custom';
+    $('#guideOptions').hidden = formatId !== 'story';
+    const guideOn = formatId === 'story' && $('#showGuide').checked;
+    document.querySelectorAll('.guide').forEach(el => el.hidden = !guideOn);
+    $('#zoom').value = view(formatId).zoom;
+    // 元の写真より大きく引き伸ばすと画質が落ちるので知らせる
+    const enlarged = placement(f, mode).dw > levels[0].w * 1.01;
+    $('#info').textContent = `保存サイズ: ${f.w}×${f.h}px` +
+      (enlarged ? '（元の写真を拡大するため、少し粗くなることがあります）' : '');
+    $('#bothNote').textContent =
+      `まとめて保存する投稿用は ${byId[lastPostId].ratio} です。切り抜きの位置はサイズごとに調整できます。`;
+  }
+
+  function load(file) {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    const fail = () => {
+      $('#error').textContent = 'この写真は読み込めませんでした。JPEG か PNG の写真を選んでください（HEIC は Safari 以外では開けないことがあります）。';
+      $('#error').hidden = false;
+    };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      try {
+        const nextLevels = buildLevels(img);
+        levels = nextLevels;
+        blurred = buildBlurred();
+      } catch (e) { console.error(e); fail(); return; }
+      fileName = file.name.replace(/\.[^.]+$/, '') || 'photo';
+      views = {};
+      $('#error').hidden = true;
+      $('#editor').hidden = false;
+      update();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); fail(); };
+    img.src = url;
+  }
+
+  async function toFile(f) {
+    const canvas = makeCanvas(f.w, f.h);
+    render(canvas, f);
+    const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', 0.95));
+    if (!blob) throw new Error('toBlob failed');
+    return new File([blob], `${fileName}_${f.id}_${f.w}x${f.h}.jpg`, { type:'image/jpeg' });
+  }
+
+  function download(file) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
+  async function save(ids) {
+    const buttons = [$('#save'), $('#saveBoth')];
+    buttons.forEach(b => b.disabled = true);
+    try {
+      const files = [];
+      for (const id of ids) files.push(await toFile(byId[id]));
+      // スマホでは共有メニューを開くと「画像を保存」で写真アプリに入れられる
+      if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+        try { await navigator.share({ files }); return; }
+        catch (e) { if (e.name === 'AbortError') return; }
+      }
+      files.forEach(download);
+    } catch (e) {
+      console.error(e);
+      alert('保存できませんでした。もう一度お試しください。');
+    } finally {
+      buttons.forEach(b => b.disabled = false);
+    }
+  }
+
+  $('#file').addEventListener('change', e => { load(e.target.files[0]); e.target.value = ''; });
+  const drop = $('#drop');
+  addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+  addEventListener('drop', e => {
+    e.preventDefault();
+    drop.classList.remove('over');
+    load(e.dataTransfer.files[0]);
+  });
+
+  $('#editor').addEventListener('input', e => {
+    if (e.target.name === 'format') {
+      formatId = e.target.value;
+      if (formatId !== 'story') lastPostId = formatId;
+    }
+    if (e.target.id === 'zoom') view(formatId).zoom = Number(e.target.value);
+    update();
+  });
+  $('#reset').addEventListener('click', () => { delete views[formatId]; update(); });
+  $('#save').addEventListener('click', () => save([formatId]));
+  $('#saveBoth').addEventListener('click', () => save([lastPostId, 'story']));
+
+  let drag = null;
+  preview.addEventListener('pointerdown', e => {
+    if (checked('mode') !== 'fill') return;
+    preview.setPointerCapture(e.pointerId);
+    drag = { id:e.pointerId, px:e.clientX, py:e.clientY };
+  });
+  preview.addEventListener('pointermove', e => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const f = byId[formatId];
+    const p = placement(f, 'fill');
+    const toOutput = f.w / preview.getBoundingClientRect().width;
+    const v = view(formatId);
+    const move = (pos, delta, room) =>
+      room < -0.5 ? Math.min(1, Math.max(0, pos + delta * toOutput / room)) : pos;
+    v.x = move(v.x, e.clientX - drag.px, f.w - p.dw);
+    v.y = move(v.y, e.clientY - drag.py, f.h - p.dh);
+    drag.px = e.clientX; drag.py = e.clientY;
+    update();
+  });
+  const endDrag = () => drag = null;
+  preview.addEventListener('pointerup', endDrag);
+  preview.addEventListener('pointercancel', endDrag);
+})();
+</script>
+</body>
+</html>
